@@ -1,39 +1,40 @@
-import { state } from './state.js';
-import { STAGE_IDS, PALETTE } from './constants.js';
+import { state, getOpenImage, isOpenImage } from './state.js';
+import { PALETTE } from './constants.js';
 import { fetchAnnotations, switchDataset as apiSwitchDataset } from './api.js';
-import { synthesizeCocoFromYolo, stageMap, resetView, redraw, hideTooltip } from './renderer.js';
+import { synthesizeCocoFromYolo, clearBoxes, clearImages, resetView, redraw, hideTooltip } from './renderer.js';
 import {
     renderImageList, updateListSelection, updateListSeen,
     updateImageUI, showLoadingBoxInfo, showErrorBoxInfo,
-    resetDatasetUI, elFilename,
+    resetDatasetUI, setDatasetSelectEnabled, elFilename,
 } from './ui.js';
 
 // ── image state reset ──────────────────────────────────────────────────────────
 
-export function resetImageState() {
-    state.currentImgSrc     = null;
+// Drawn boxes must always belong to the open image, or an edit is saved under the wrong one.
+function closeImage() {
+    // Must come first: clearing a box mid-drag fires its dragend, which is ignored without a filename.
     state.currentFilename   = null;
+    state.currentImgSrc     = null;
     state.currentImgWidth   = 0;
     state.currentImgHeight  = 0;
     state.currentExifOrient = 1;
     state.currentYolo       = [];
     state.currentCoco       = [];
     state.isSyntheticCoco   = false;
-    state.allImages         = [];
-    state.filteredImages    = [];
-    state.seenSet           = new Set();
-    state.currentIndex      = 0;
+    state.currentEdits      = [];
     state.selection         = null;
     state.hovered           = null;
-    STAGE_IDS.forEach(id => {
-        const entry = stageMap[id];
-        if (!entry) return;
-        entry.annotLayer.destroyChildren();
-        entry.annotLayer.batchDraw();
-        const oldImg = entry.imgLayer.findOne('Image');
-        if (oldImg) { oldImg.destroy(); entry.imgLayer.batchDraw(); }
-        entry.fit = null;
-    });
+    clearBoxes();
+    hideTooltip();
+}
+
+export function resetImageState() {
+    closeImage();
+    clearImages();
+    state.allImages      = [];
+    state.filteredImages = [];
+    state.seenSet        = new Set();
+    state.currentIndex   = 0;
 }
 
 // ── filter + navigation ────────────────────────────────────────────────────────
@@ -79,26 +80,26 @@ export async function loadImage(filename) {
     _loadAbort = new AbortController();
     const { signal } = _loadAbort;
 
+    closeImage();
     state.currentFilename = filename;
-    state.selection       = null;
-    state.hovered         = null;
-    hideTooltip();
+    const target = getOpenImage();
 
     elFilename.textContent = filename;
     showLoadingBoxInfo();
 
     let data;
     try {
-        data = await fetchAnnotations(filename, signal);
+        data = await fetchAnnotations(target, signal);
     } catch (err) {
         if (err.name === 'AbortError') return;
-        if (state.currentFilename !== filename) return;
-        showErrorBoxInfo(err.status ?? 0, err.message);
+        if (!isOpenImage(target)) return;
+        clearImages();
+        showErrorBoxInfo(err.message);
         return;
     }
 
     // guard: user navigated away while fetch was in-flight
-    if (state.currentFilename !== filename) return;
+    if (!isOpenImage(target)) return;
 
     state.currentImgWidth   = data.width;
     state.currentImgHeight  = data.height;
@@ -130,6 +131,7 @@ function _buildClassColors(classes) {
 }
 
 export function applyInitialState(data) {
+    closeImage();  // the old list stays clickable during a switch, so an old image may be open
     state.activeSlug   = data.slug;
     state.allImages    = data.images;
     state.seenSet      = new Set(data.seen);
@@ -141,9 +143,12 @@ export function applyInitialState(data) {
 export async function switchDataset(slug) {
     resetImageState();
     resetDatasetUI();
+    setDatasetSelectEnabled(false);  // overlapping switches can finish in the wrong order
     try {
         applyInitialState(await apiSwitchDataset(slug));
     } catch (_) {
         elFilename.textContent = 'Network error switching dataset';
+    } finally {
+        setDatasetSelectEnabled(true);
     }
 }

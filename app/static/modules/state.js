@@ -31,3 +31,12 @@ export const state = {
     selection: null,  // { stageId, source, idx }
     hovered:   null,  // { stageId, source, idx }
 };
+
+// Take the open image before an await, then check it is still open before using the result.
+export function getOpenImage() {
+    return { slug: state.activeSlug, filename: state.currentFilename };
+}
+
+export function isOpenImage({ slug, filename }) {
+    return slug === state.activeSlug && filename === state.currentFilename;
+}

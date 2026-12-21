@@ -89,4 +89,6 @@ def test_client(tmp_db, dataset_dir, monkeypatch):
 
     app = FastAPI()
     app.include_router(app_router)
-    return TestClient(app)
+    client = TestClient(app)
+    client.params = {"dataset": "test_ds"}  # sent with every request, as the UI does
+    return client
