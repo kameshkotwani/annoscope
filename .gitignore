@@ -57,3 +57,7 @@ pyrightconfig.json
 # uv
 .uv/
 CLAUDE.md
+
+# CodeGraph index
+.codegraph/
+V0.2_PLAN.md
