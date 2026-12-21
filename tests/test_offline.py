@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import importlib
 import re
-import sys
 from pathlib import Path
 
 import pytest
@@ -111,19 +109,8 @@ def test_vendored_konva_is_present():
     assert (VENDOR_DIR / "konva.LICENSE.txt").is_file()
 
 
-@pytest.fixture()
-def real_app_client(test_client):
-    """Client for the real app in app.main.
-
-    app.main reads the config and database at import time, so it is imported fresh
-    while test_client has both patched, and forgotten again afterwards.
-    """
-    sys.modules.pop("app.main", None)
-    yield TestClient(importlib.import_module("app.main").app)
-    sys.modules.pop("app.main", None)
-
-
 @pytest.mark.parametrize("path", ["/docs", "/redoc"])
-def test_docs_pages_are_disabled(real_app_client, path):
-    assert real_app_client.get("/api/datasets").status_code == 200
-    assert real_app_client.get(path).status_code == 404
+def test_docs_pages_are_disabled(real_app, path):
+    client = TestClient(real_app)
+    assert client.get("/api/datasets").status_code == 200
+    assert client.get(path).status_code == 404

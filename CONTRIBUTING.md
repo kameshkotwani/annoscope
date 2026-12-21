@@ -152,7 +152,16 @@ uv run pytest
 
 For new FastAPI routes, add a test in the `tests/` directory that hits the endpoint via the `httpx` test client. For pure Python logic (annotation parsing, EXIF reading, etc.), plain unit tests are fine.
 
-Tests do not need to cover the frontend JS, but if you introduce a parsing utility on the JS side that handles non-trivial logic, document it clearly.
+### Browser tests
+
+A small set of tests in `tests/browser/` drives the app in a real browser with [Playwright](https://playwright.dev/python/). They are slower, so plain `uv run pytest` skips them.
+
+```bash
+uv run playwright install chromium   # once
+uv run pytest -m browser
+```
+
+Add one when a frontend change affects which edits get saved, or which image or dataset they belong to. Other frontend JS does not need tests, but if you introduce a parsing utility that handles non-trivial logic, document it clearly.
 
 ---
 
