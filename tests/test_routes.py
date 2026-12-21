@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 # ── /api/datasets ──────────────────────────────────────────────────────────────
 
 
@@ -186,3 +188,65 @@ def test_list_images(test_client):
     data = resp.json()
     assert "images" in data
     assert len(data["images"]) == 2
+
+
+# ── ?dataset= must name the active dataset ─────────────────────────────────────
+
+
+@pytest.fixture()
+def staged_delete(test_client):
+    """One saved edit on img_001.jpg, returned as the API lists it."""
+    resp = test_client.post(
+        "/api/edit/img_001.jpg",
+        json={"action": "delete", "data": {"source": "yolo", "line_index": 0}},
+    )
+    return resp.json()["edits"][0]
+
+
+def _image_requests(edit_id):
+    new_edit = {"action": "delete", "data": {"source": "yolo", "line_index": 1}}
+    return [
+        ("GET", "/api/annotations/img_001.jpg", None),
+        ("POST", "/api/edit/img_001.jpg", new_edit),
+        ("POST", "/api/edit/img_001.jpg/clear", None),
+        ("DELETE", f"/api/edit/img_001.jpg/{edit_id}", None),
+    ]
+
+
+def test_wrong_dataset_is_refused_and_changes_nothing(test_client, staged_delete):
+    from app.database import get_seen, get_staged_edits
+
+    for method, url, body in _image_requests(staged_delete["id"]):
+        resp = test_client.request(method, url, json=body, params={"dataset": "other_ds"})
+        assert resp.status_code == 409, (method, url)
+
+    assert get_staged_edits("test_ds", "img_001.jpg") == [staged_delete]
+    assert get_staged_edits("other_ds", "img_001.jpg") == []
+    assert get_seen("test_ds") == get_seen("other_ds") == set()
+
+
+def test_missing_dataset_is_refused(test_client, staged_delete):
+    from app.database import get_staged_edits
+
+    test_client.params = {}
+    for method, url, body in _image_requests(staged_delete["id"]):
+        assert test_client.request(method, url, json=body).status_code == 422, (method, url)
+
+    assert get_staged_edits("test_ds", "img_001.jpg") == [staged_delete]
+
+
+# ── corrupt saved edit ─────────────────────────────────────────────────────────
+
+
+def test_corrupt_edit_explains_how_to_recover(test_client, tmp_db):
+    import sqlite3
+
+    with sqlite3.connect(tmp_db) as conn:
+        conn.execute(
+            "INSERT INTO staged_edits (dataset_slug, filename, action, data) VALUES (?, ?, ?, ?)",
+            ("test_ds", "img_001.jpg", "delete", "not json"),
+        )
+
+    resp = test_client.get("/api/annotations/img_001.jpg")
+    assert resp.status_code == 500
+    assert 'Click "Clear Edits" to recover' in resp.json()["detail"]

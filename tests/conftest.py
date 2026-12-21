@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import importlib
 import json
+import sys
 
 import pytest
 from PIL import Image
@@ -67,6 +69,7 @@ def test_client(tmp_db, dataset_dir, monkeypatch):
     from fastapi.testclient import TestClient
 
     import app.config as cfg_mod
+    import app.routes as routes_mod
     import app.state as state_mod
     from app.config import AppConfig, DatasetConfig
 
@@ -80,13 +83,26 @@ def test_client(tmp_db, dataset_dir, monkeypatch):
     )
     fake_config = AppConfig(datasets=[ds_cfg])
     monkeypatch.setattr(cfg_mod, "config", fake_config)
+    monkeypatch.setattr(routes_mod, "config", fake_config)
     monkeypatch.setattr(state_mod, "config", fake_config)
 
     state_mod.active_dataset.__init__()
     state_mod.active_dataset.load("test_ds")
 
-    from app.routes import router as app_router
-
     app = FastAPI()
-    app.include_router(app_router)
-    return TestClient(app)
+    app.include_router(routes_mod.router)
+    client = TestClient(app)
+    client.params = {"dataset": "test_ds"}  # sent with every request, as the UI does
+    return client
+
+
+@pytest.fixture()
+def real_app(test_client):
+    """The app from app.main, using the test config and database.
+
+    app.main reads both at import time, so it is imported fresh while test_client has
+    them patched, and forgotten again afterwards.
+    """
+    sys.modules.pop("app.main", None)
+    yield importlib.import_module("app.main").app
+    sys.modules.pop("app.main", None)

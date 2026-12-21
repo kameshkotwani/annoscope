@@ -1,0 +1,172 @@
+"""Browser checks for behaviour that decides which edits get saved.
+
+img_001.jpg has two boxes and img_002.jpg has one, so the box count shows which is drawn.
+"""
+
+from __future__ import annotations
+
+import pytest
+from playwright.sync_api import Page, expect
+
+from app.database import get_staged_edits
+
+pytestmark = pytest.mark.browser
+
+# Boxes are drawn on a canvas, so ask Konva where they are. x and y are the box centre.
+BOXES_JS = """() => {
+    const stage = Konva.stages.find(s => s.container().id === 'stage-yolo-source');
+    const origin = stage.container().getBoundingClientRect();
+    return stage.find('.box-rect').map(rect => {
+        const group = rect.getParent();
+        const area  = rect.getClientRect();
+        return {
+            x: origin.x + area.x + area.width / 2,
+            y: origin.y + area.y + area.height / 2,
+            deleted:   group.getAttr('isGhost'),
+            draggable: group.draggable(),
+            dragging:  group.isDragging(),
+        };
+    });
+}"""
+
+TWO_FRAMES_JS = "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
+
+
+# ── helpers ────────────────────────────────────────────────────────────────────
+
+
+def get_boxes(page: Page) -> list[dict]:
+    return page.evaluate(BOXES_JS)
+
+
+def settle(page: Page) -> None:
+    """Let the page finish drawing. Konva finds clicked boxes from what it last drew."""
+    page.evaluate(TWO_FRAMES_JS)
+
+
+def wait_until(page: Page, condition) -> None:
+    for _ in range(250):
+        if condition():
+            return
+        page.wait_for_timeout(20)
+    pytest.fail("Timed out waiting for the page")
+
+
+def wait_for_image(page: Page, filename: str, box_count: int) -> None:
+    expect(page.locator("#filename")).to_have_text(filename)
+    wait_until(page, lambda: len(get_boxes(page)) == box_count)
+    settle(page)
+
+
+def open_app(page: Page, url: str) -> None:
+    page.goto(url)
+    wait_for_image(page, "img_001.jpg", box_count=2)
+
+
+def turn_on_edit_mode(page: Page) -> None:
+    page.keyboard.press("e")
+    wait_until(page, lambda: all(box["draggable"] for box in get_boxes(page)))
+    settle(page)
+
+
+def saved_edits(filename: str) -> list[dict]:
+    return get_staged_edits("test_ds", filename)
+
+
+# ── tests ──────────────────────────────────────────────────────────────────────
+
+
+def test_app_works_with_outside_requests_blocked(page: Page, live_server):
+    outside = []
+
+    def block(route):
+        outside.append(route.request.url)
+        route.abort()
+
+    page.route(lambda url: not url.startswith(live_server), block)
+    open_app(page, live_server)
+
+    assert outside == []
+
+
+def test_late_delete_reply_does_not_touch_the_next_image(page: Page, live_server):
+    held = []
+    page.route("**/api/edit/**", lambda route: held.append(route))
+    open_app(page, live_server)
+    turn_on_edit_mode(page)
+
+    box = get_boxes(page)[0]
+    page.mouse.click(box["x"], box["y"])
+    page.keyboard.press("Delete")
+    wait_until(page, lambda: held)
+
+    page.keyboard.press("ArrowRight")
+    wait_for_image(page, "img_002.jpg", box_count=1)
+    with page.expect_response("**/api/edit/**") as reply:
+        held[0].continue_()
+    reply.value.finished()
+    settle(page)
+
+    assert [b["deleted"] for b in get_boxes(page)] == [False]
+    assert saved_edits("img_002.jpg") == []
+
+    page.keyboard.press("ArrowLeft")
+    wait_for_image(page, "img_001.jpg", box_count=2)
+    assert [b["deleted"] for b in get_boxes(page)] == [True, False]
+    assert [e["data"]["line_index"] for e in saved_edits("img_001.jpg")] == [0]
+
+
+def test_changing_image_mid_drag_saves_nothing(page: Page, live_server):
+    edit_requests = []
+    page.on("request", lambda r: edit_requests.append(r.url) if "/api/edit/" in r.url else None)
+    open_app(page, live_server)
+    turn_on_edit_mode(page)
+
+    box = get_boxes(page)[0]
+    page.mouse.move(box["x"], box["y"])
+    page.mouse.down()
+    page.mouse.move(box["x"] + 40, box["y"], steps=5)
+    assert get_boxes(page)[0]["dragging"]
+
+    page.keyboard.press("ArrowRight")
+    wait_for_image(page, "img_002.jpg", box_count=1)
+    page.mouse.up()
+    settle(page)
+
+    assert edit_requests == []
+
+
+def test_failed_load_leaves_no_old_boxes_to_edit(page: Page, live_server):
+    page.route(
+        "**/api/annotations/img_002.jpg*",
+        lambda route: route.fulfill(status=500, json={"detail": "Load failed"}),
+    )
+    open_app(page, live_server)
+    turn_on_edit_mode(page)
+    old_box = get_boxes(page)[0]
+
+    page.keyboard.press("ArrowRight")
+    expect(page.locator("#box-info")).to_have_text("Load failed")
+    settle(page)
+    assert get_boxes(page) == []
+
+    page.mouse.click(old_box["x"], old_box["y"])
+    page.keyboard.press("Delete")
+    settle(page)
+    assert saved_edits("img_002.jpg") == []
+
+
+def test_tab_on_the_old_dataset_is_asked_to_reload(page: Page, live_server):
+    open_app(page, live_server)
+    other_tab = page.context.new_page()
+    open_app(other_tab, live_server)
+    with other_tab.expect_response("**/api/switch/other_ds"):
+        other_tab.select_option("#dataset-select", "other_ds")
+
+    page.bring_to_front()
+    page.keyboard.press("ArrowRight")
+
+    expect(page.locator("#box-info")).to_have_text(
+        "Another dataset is now active. Reload the page."
+    )
+    assert get_boxes(page) == []

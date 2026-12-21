@@ -20,7 +20,8 @@ class NoCacheStaticMiddleware(BaseHTTPMiddleware):
 
 # ── app initialization ─────────────────────────────────────────────────────────
 
-app = FastAPI(title="Annotation Viewer")
+# /docs and /redoc are off because both pages load their assets from a CDN.
+app = FastAPI(title="Annotation Viewer", docs_url=None, redoc_url=None)
 app.add_middleware(NoCacheStaticMiddleware)
 
 # Initialize database

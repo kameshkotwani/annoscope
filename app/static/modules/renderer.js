@@ -262,6 +262,8 @@ function _attachDragBehavior(group, stageId, box, source, idx, w, h) {
     group.on('dragend', () => {
         state.isPanning = false;
         state.panMoved  = false;
+        // no parent: a redraw destroyed the box mid-drag, so this is not where the user dropped it
+        if (!group.getParent()) return;
         const fit = stageMap[stageId].fit;
         if (!fit || !state.currentFilename) return;
         stageMap[stageId].stage.container().style.cursor = 'move';
@@ -286,7 +288,7 @@ function makeBoxGroup(stageId, box, source, idx, pos, isDeleted) {
     if (isDeleted) {
         group.add(new Konva.Text({
             x: 4, y: 4, text: '✕', fontSize: 12,
-            fontFamily: 'Inter, sans-serif', fill: '#fff', listening: false,
+            fontFamily: 'sans-serif', fill: '#fff', listening: false,
         }));
     }
 
@@ -419,8 +421,7 @@ export function setStageImage(stageId, src, imgW, imgH) {
         if (!entry) { resolve(); return; }
         const { stage, imgLayer } = entry;
 
-        const oldImg = imgLayer.findOne('Image');
-        if (oldImg) oldImg.destroy();
+        imgLayer.destroyChildren();
 
         if (!src || !imgW || !imgH) { imgLayer.batchDraw(); resolve(); return; }
 
@@ -433,13 +434,33 @@ export function setStageImage(stageId, src, imgW, imgH) {
         entry.fit = { ox, oy, bs, imgW, imgH };
 
         _loadImg(src, htmlImg => {
-            imgLayer.add(new Konva.Image({
-                x: ox, y: oy, width: imgW * bs, height: imgH * bs,
-                image: htmlImg, listening: false,
-            }));
-            imgLayer.batchDraw();
+            // a slow image must not cover the one opened after it
+            if (src === state.currentImgSrc) {
+                imgLayer.add(new Konva.Image({
+                    x: ox, y: oy, width: imgW * bs, height: imgH * bs,
+                    image: htmlImg, listening: false,
+                }));
+                imgLayer.batchDraw();
+            }
             resolve();
         });
+    });
+}
+
+// ── clear stages ───────────────────────────────────────────────────────────────
+
+export function clearBoxes() {
+    Object.values(stageMap).forEach(({ annotLayer }) => {
+        annotLayer.destroyChildren();
+        annotLayer.batchDraw();
+    });
+}
+
+export function clearImages() {
+    Object.values(stageMap).forEach(entry => {
+        entry.imgLayer.destroyChildren();
+        entry.imgLayer.batchDraw();
+        entry.fit = null;
     });
 }
 

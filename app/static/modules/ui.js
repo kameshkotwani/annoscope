@@ -93,18 +93,21 @@ export function showLoadingBoxInfo() {
     elBoxInfo.textContent = '…';
 }
 
-export function showErrorBoxInfo(status, detail) {
-    elBoxInfo.textContent = status === 500
-        ? `${detail} — click "Clear Edits" to recover`
-        : detail;
+export function showErrorBoxInfo(message) {
+    elBoxInfo.textContent = message;
+}
+
+export function showBoxCounts() {
+    const { currentYolo, currentCoco, isSyntheticCoco } = state;
+    elBoxInfo.textContent = `YOLO: ${currentYolo.length} | COCO: ${currentCoco.length}${isSyntheticCoco ? ' (synth)' : ''}`;
 }
 
 export function updateImageUI(data, isSyntheticCoco) {
     elExifBadge.style.display    = (data.exif_orientation ?? 1) !== 1 ? 'inline' : 'none';
     const pct                    = Math.round(state.seenSet.size / state.allImages.length * 100);
     elProgress.textContent       = `${state.seenSet.size} / ${state.allImages.length} seen (${pct}%)`;
-    elBoxInfo.textContent        = `YOLO: ${data.yolo.length} | COCO: ${data.coco.length}${isSyntheticCoco ? ' (synth)' : ''}`;
     elCocoPanelTitle.textContent = isSyntheticCoco ? 'COCO (synthesized from YOLO)' : 'COCO annotations';
+    showBoxCounts();
 }
 
 export function resetDatasetUI() {
@@ -126,3 +129,5 @@ export function populateDatasetSelect(datasets) {
 }
 
 export function setDatasetSelectValue(slug) { elDataset.value = slug; }
+
+export function setDatasetSelectEnabled(enabled) { elDataset.disabled = !enabled; }

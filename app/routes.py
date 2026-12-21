@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from PIL import Image as PILImage
 
@@ -41,6 +42,18 @@ def _image_info(path: Path) -> tuple[int, int, int]:
 router = APIRouter()
 
 
+def _require_active_dataset(dataset: str) -> str:
+    """Refuse a request meant for another dataset, such as one from a second browser tab."""
+    if dataset != active_dataset.slug:
+        raise HTTPException(
+            status_code=409, detail="Another dataset is now active. Reload the page."
+        )
+    return dataset
+
+
+ActiveSlug = Annotated[str, Depends(_require_active_dataset)]
+
+
 @router.get("/")
 def index():
     return FileResponse(Path(__file__).parent / "static" / "index.html")
@@ -67,7 +80,7 @@ def list_images():
 
 
 @router.get("/api/annotations/{filename}")
-def get_annotations(filename: str):
+def get_annotations(filename: str, slug: ActiveSlug):
     if filename not in active_dataset.all_images:
         raise HTTPException(status_code=404, detail="Image not found")
 
@@ -128,12 +141,12 @@ def get_annotations(filename: str):
             )
 
     active_dataset.seen.add(filename)
-    mark_seen(active_dataset.slug, filename)
+    mark_seen(slug, filename)
 
     try:
-        edits = get_staged_edits(active_dataset.slug, filename)
+        edits = get_staged_edits(slug, filename)
     except ValueError as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=f'{e}. Click "Clear Edits" to recover.')
 
     # apply persisted move edits so UI shows staged positions on reload
     move_map = {e["data"]["line_index"]: e["data"] for e in edits if e["action"] == "move"}
@@ -156,22 +169,22 @@ def get_annotations(filename: str):
 
 
 @router.post("/api/edit/{filename}")
-def edit_annotation(filename: str, edit: EditAction):
+def edit_annotation(filename: str, edit: EditAction, slug: ActiveSlug):
     """action: 'add' | 'delete' | 'move'"""
     if filename not in active_dataset.all_images:
         raise HTTPException(status_code=404, detail="Image not found")
 
-    add_staged_edit(active_dataset.slug, filename, edit.action, edit.data)
-    return {"ok": True, "edits": get_staged_edits(active_dataset.slug, filename)}
+    add_staged_edit(slug, filename, edit.action, edit.data)
+    return {"ok": True, "edits": get_staged_edits(slug, filename)}
 
 
 @router.post("/api/edit/{filename}/clear")
-def clear_edits(filename: str):
-    clear_staged_edits(active_dataset.slug, filename)
+def clear_edits(filename: str, slug: ActiveSlug):
+    clear_staged_edits(slug, filename)
     return {"ok": True, "edits": []}
 
 
 @router.delete("/api/edit/{filename}/{edit_id}")
-def delete_single_edit(filename: str, edit_id: int):
-    remove_staged_edit(edit_id, active_dataset.slug, filename)
-    return {"ok": True, "edits": get_staged_edits(active_dataset.slug, filename)}
+def delete_single_edit(filename: str, edit_id: int, slug: ActiveSlug):
+    remove_staged_edit(edit_id, slug, filename)
+    return {"ok": True, "edits": get_staged_edits(slug, filename)}

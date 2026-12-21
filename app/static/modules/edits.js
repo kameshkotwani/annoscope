@@ -1,9 +1,10 @@
-import { state } from './state.js';
+import { state, getOpenImage, isOpenImage } from './state.js';
 import { postEdit, deleteEdit, clearEdits } from './api.js';
 import { synthesizeCocoFromYolo, redraw } from './renderer.js';
 import { loadImage } from './loader.js';
+import { showBoxCounts, showErrorBoxInfo } from './ui.js';
 
-// ── shared helper ──────────────────────────────────────────────────────────────
+// ── shared helpers ─────────────────────────────────────────────────────────────
 
 function findDeleteEdit(box, source) {
     return state.currentEdits.find(e => {
@@ -12,6 +13,26 @@ function findDeleteEdit(box, source) {
             ? e.data.line_index === box.line_index
             : e.data.ann_id    === box.ann_id;
     });
+}
+
+function applySavedEdits(edits) {
+    state.currentEdits = edits;
+    showBoxCounts();  // replaces the error from an earlier failed edit
+    redraw();
+}
+
+// Undo an optimistic edit. Matches the object itself, since the list may have changed meanwhile.
+function discardEdit(edit) {
+    state.currentEdits = state.currentEdits.filter(e => e !== edit);
+    redraw();
+}
+
+// Returns whether the image is still open, i.e. whether there is anything on screen to undo.
+function reportFailure(message, target, err) {
+    console.error(message, err);
+    const isOpen = isOpenImage(target);
+    if (isOpen) showErrorBoxInfo(err.message);
+    return isOpen;
 }
 
 // ── operations ─────────────────────────────────────────────────────────────────
@@ -29,18 +50,17 @@ export async function deleteSelection() {
     if (source === 'yolo') payload.data.line_index = box.line_index;
     else                   payload.data.ann_id     = box.ann_id;
 
-    // optimistic update — capture index for safe rollback
-    const editIdx = state.currentEdits.push(payload) - 1;
+    // optimistic update
+    const target = getOpenImage();
+    state.currentEdits.push(payload);
     state.selection = null;
     redraw();
 
     try {
-        const data = await postEdit(state.currentFilename, payload);
-        if (data.ok) { state.currentEdits = data.edits; redraw(); }
+        const data = await postEdit(target, payload);
+        if (isOpenImage(target)) applySavedEdits(data.edits);
     } catch (err) {
-        console.error('Failed to delete box:', err);
-        state.currentEdits.splice(editIdx, 1);
-        redraw();
+        if (reportFailure('Failed to delete box:', target, err)) discardEdit(payload);
     }
 }
 
@@ -51,29 +71,30 @@ export async function restoreBoxEdit(box, source) {
 }
 
 export async function restoreEdit(editId) {
-    if (!state.currentFilename) return;
+    // an edit has no id until the server has saved it
+    if (!state.currentFilename || editId === undefined) return;
+    const target = getOpenImage();
     try {
-        const data = await deleteEdit(state.currentFilename, editId);
-        if (data.ok) { state.currentEdits = data.edits; state.selection = null; redraw(); }
+        const data = await deleteEdit(target, editId);
+        if (!isOpenImage(target)) return;
+        state.selection = null;
+        applySavedEdits(data.edits);
     } catch (err) {
-        console.error('Failed to restore edit:', err);
+        reportFailure('Failed to restore edit:', target, err);
     }
 }
 
 export async function clearCurrentEdits() {
     if (!state.currentFilename) return;
     if (!confirm('Are you sure you want to revert all changes for this image?')) return;
+    const target = getOpenImage();
     try {
-        const data = await clearEdits(state.currentFilename);
-        if (data.ok) {
-            state.currentEdits = [];
-            state.selection    = null;
-            const filename     = state.currentFilename;
-            state.currentFilename = null;  // force re-fetch
-            loadImage(filename);
-        }
+        await clearEdits(target);
+        if (!isOpenImage(target)) return;
+        state.currentFilename = null;  // force re-fetch
+        loadImage(target.filename);
     } catch (err) {
-        console.error('Failed to clear edits:', err);
+        reportFailure('Failed to clear edits:', target, err);
     }
 }
 
@@ -83,25 +104,26 @@ export async function moveBox(box, newCx, newCy) {
         action: 'move',
         data:   { source: 'yolo', line_index: box.line_index, cx: newCx, cy: newCy, w: box.w, h: box.h },
     };
+    const target = getOpenImage();
     const oldCx = box.cx, oldCy = box.cy;
     box.cx = newCx;
     box.cy = newCy;
-    const editIdx = state.currentEdits.push(payload) - 1;
+    state.currentEdits.push(payload);
 
     try {
-        const data = await postEdit(state.currentFilename, payload);
-        if (data.ok) {
-            state.currentEdits = data.edits;
-            if (state.isSyntheticCoco) {
-                state.currentCoco = synthesizeCocoFromYolo(state.currentYolo, state.currentImgWidth, state.currentImgHeight);
-            }
-            redraw();
+        const data = await postEdit(target, payload);
+        if (!isOpenImage(target)) return;
+        if (state.isSyntheticCoco) {
+            state.currentCoco = synthesizeCocoFromYolo(state.currentYolo, state.currentImgWidth, state.currentImgHeight);
         }
+        applySavedEdits(data.edits);
     } catch (err) {
-        console.error('Failed to move box:', err);
-        box.cx = oldCx;
-        box.cy = oldCy;
-        state.currentEdits.splice(editIdx, 1);
-        redraw();
+        if (!reportFailure('Failed to move box:', target, err)) return;
+        // keep a newer move of the same box
+        if (box.cx === newCx && box.cy === newCy) {
+            box.cx = oldCx;
+            box.cy = oldCy;
+        }
+        discardEdit(payload);
     }
 }
