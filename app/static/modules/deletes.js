@@ -1,9 +1,14 @@
 import { state } from './state.js';
 
 // What a delete of this box is saved as. A synthesized COCO box stands for its YOLO line.
+// The server compares original_line with the label file, and refuses the edit if it has changed.
 export function getDeleteData(box, source) {
-    if (source === 'yolo') return { source: 'yolo', line_index: box.line_index };
-    if (box._yolo_line_index !== undefined) return { source: 'yolo', line_index: box._yolo_line_index };
+    if (source === 'yolo') {
+        return { source: 'yolo', line_index: box.line_index, original_line: box.original_line };
+    }
+    if (box._yolo_line_index !== undefined) {
+        return { source: 'yolo', line_index: box._yolo_line_index, original_line: box._yolo_original_line };
+    }
     return { source: 'coco', ann_id: box.ann_id };
 }
 

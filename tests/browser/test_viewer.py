@@ -198,7 +198,9 @@ def test_synthesized_coco_box_deletes_and_restores_its_yolo_box(page: Page, live
     settle(page)
 
     click_first_coco_box(then_press="Delete")
-    assert [e["data"] for e in saved_edits("img_001.jpg")] == [{"source": "yolo", "line_index": 0}]
+    assert [e["data"] for e in saved_edits("img_001.jpg")] == [
+        {"source": "yolo", "line_index": 0, "original_line": "0 0.5 0.5 0.4 0.3"}
+    ]
     assert deleted("stage-comp-coco") == deleted("stage-comp-yolo") == [True, False]
 
     click_first_coco_box()
@@ -211,3 +213,59 @@ def test_synthesized_coco_box_deletes_and_restores_its_yolo_box(page: Page, live
     click_first_coco_box(then_press="Delete")
     page.click("#btn-overlay")
     wait_until(page, lambda: page.evaluate(OVERLAY_SHAPE_COUNT_JS) == 2)
+
+
+@pytest.mark.parametrize("stage_id", ["stage-yolo-source", "stage-comp-coco"])
+def test_delete_is_refused_if_the_label_file_changed(
+    page: Page, live_server, dataset_dir, stage_id
+):
+    open_app(page, live_server)
+    turn_on_edit_mode(page)
+    if stage_id == "stage-comp-coco":
+        page.click("text=Format Comparison")
+        wait_until(page, lambda: len(get_boxes(page, stage_id)) == 2)
+        settle(page)
+    (dataset_dir["labels"] / "img_001.txt").write_text("1 0.2 0.8 0.1 0.1\n0 0.5 0.5 0.4 0.3\n")
+
+    box = get_boxes(page, stage_id)[0]
+    with page.expect_response("**/api/edit/**") as reply:
+        page.mouse.click(box["x"], box["y"])
+        page.keyboard.press("Delete")
+    assert reply.value.status == 409
+
+    expect(page.locator("#box-info")).to_have_text("The label file has changed. Reload the page.")
+    settle(page)
+    assert [b["deleted"] for b in get_boxes(page, stage_id)] == [False, False]
+    assert saved_edits("img_001.jpg") == []
+
+
+def test_drag_is_refused_if_the_label_file_changed(page: Page, live_server, dataset_dir):
+    open_app(page, live_server)
+    turn_on_edit_mode(page)
+    (dataset_dir["labels"] / "img_001.txt").write_text("1 0.2 0.8 0.1 0.1\n0 0.5 0.5 0.4 0.3\n")
+
+    box = get_boxes(page)[0]
+    with page.expect_response("**/api/edit/**") as reply:
+        page.mouse.move(box["x"], box["y"])
+        page.mouse.down()
+        page.mouse.move(box["x"] + 40, box["y"], steps=5)
+        page.mouse.up()
+    assert reply.value.status == 409
+
+    expect(page.locator("#box-info")).to_have_text("The label file has changed. Reload the page.")
+    assert saved_edits("img_001.jpg") == []
+
+
+def test_label_warnings_show_only_on_their_image(page: Page, live_server, dataset_dir):
+    (dataset_dir["labels"] / "img_001.txt").write_text(
+        "0 0.5 0.5 0.4 0.3\n0 x 0.5 0.4 0.3\n1 0.2 0.8 0.1 0.1\n"
+    )
+    open_app(page, live_server)
+    expect(page.locator("#label-badge-text")).to_have_text("⚠ 1 label warning")
+    page.hover("#label-badge .tip")
+    expect(page.locator("#label-warnings")).to_be_visible()
+    expect(page.locator("#label-warnings")).to_have_text("Line 2: a coordinate is not a number")
+
+    page.keyboard.press("ArrowRight")
+    wait_for_image(page, "img_002.jpg", box_count=1)
+    expect(page.locator("#label-badge")).to_be_hidden()

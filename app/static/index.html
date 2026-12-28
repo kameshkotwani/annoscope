@@ -17,9 +17,13 @@
 <!-- ── Shared topbar ─────────────────────────────────────────────────────────── -->
 <div id="topbar">
   <span id="filename">—</span>
-  <span id="exif-badge" style="display:none">
+  <span id="exif-badge" class="badge" style="display:none">
     ⟳ EXIF rotated
-    <span class="exif-tip">ⓘ<span class="exif-tip-text">This image has embedded EXIF rotation metadata. The browser displays it correctly, and all bounding box coordinates are already in display-space. Export will physically rotate the pixel data and strip the EXIF tag so downstream tools (OpenCV, YOLO trainers) see consistent orientation.</span></span>
+    <span class="tip">ⓘ<span class="tip-text">This image has embedded EXIF rotation metadata. The browser displays it correctly, and all bounding box coordinates are already in display-space. Export will physically rotate the pixel data and strip the EXIF tag so downstream tools (OpenCV, YOLO trainers) see consistent orientation.</span></span>
+  </span>
+  <span id="label-badge" class="badge" style="display:none">
+    <span id="label-badge-text"></span>
+    <span class="tip">ⓘ<span class="tip-text" id="label-warnings"></span></span>
   </span>
   <span id="box-info"></span>
   <span id="progress"></span>

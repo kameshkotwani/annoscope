@@ -44,7 +44,8 @@ export function synthesizeCocoFromYolo(yoloBoxes, imgW, imgH) {
         y: (box.cy - box.h / 2) * imgH,
         w: box.w * imgW,
         h: box.h * imgH,
-        _yolo_line_index: box.line_index,
+        _yolo_line_index:    box.line_index,
+        _yolo_original_line: box.original_line,
     }));
 }
 

@@ -16,6 +16,13 @@ from app.database import (
     mark_seen,
     remove_staged_edit,
 )
+from app.labels import (
+    LabelChangedError,
+    LabelFile,
+    get_label_path,
+    read_label_file,
+    with_original_line,
+)
 from app.schemas import EditAction
 from app.state import active_dataset
 
@@ -86,34 +93,16 @@ def get_annotations(filename: str, slug: ActiveSlug):
         raise HTTPException(status_code=404, detail="Image not found")
 
     # ── YOLO (On-demand) ───────────────────────────────────────────────────
-    yolo_boxes = []
-    labels_dir = active_dataset.labels_path
-    class_names = active_dataset.class_names
-    yolo_path = labels_dir / f"{Path(filename).stem}.txt"
+    try:
+        labels = read_label_file(get_label_path(active_dataset.labels_path, filename))
+    except OSError as e:
+        labels = LabelFile(warnings=[f"Could not read the label file: {e.strerror}"])
 
-    yolo_warnings = []
-    if yolo_path.exists():
-        try:
-            for idx, line in enumerate(yolo_path.read_text().splitlines()):
-                parts = line.strip().split()
-                if len(parts) == 5:
-                    cid = int(parts[0])
-                    cx, cy, w, h = map(float, parts[1:])
-                    yolo_boxes.append(
-                        {
-                            "line_index": idx,
-                            "class_id": cid,
-                            "class_name": class_names.get(cid, str(cid)),
-                            "cx": cx,
-                            "cy": cy,
-                            "w": w,
-                            "h": h,
-                        }
-                    )
-                elif parts:
-                    yolo_warnings.append(f"line {idx}: malformed ({len(parts)} fields)")
-        except Exception as e:
-            yolo_warnings.append(f"failed to read label file: {e}")
+    class_names = active_dataset.class_names
+    yolo_boxes = [
+        {**box.model_dump(), "class_name": class_names.get(box.class_id, str(box.class_id))}
+        for box in labels.boxes
+    ]
 
     # ── Image dims (always from PIL — EXIF-corrected) ──────────────────────
     image_path = active_dataset.images_path / filename
@@ -171,7 +160,7 @@ def get_annotations(filename: str, slug: ActiveSlug):
         "exif_orientation": exif_orientation,
         "has_coco_file": active_dataset.has_coco,
         "yolo": yolo_boxes,
-        "yolo_warnings": yolo_warnings,
+        "yolo_warnings": labels.warnings,
         "coco": coco_boxes,
         "edits": edits,
     }
@@ -183,7 +172,14 @@ def edit_annotation(filename: str, edit: EditAction, slug: ActiveSlug):
     if filename not in active_dataset.all_images:
         raise HTTPException(status_code=404, detail="Image not found")
 
-    add_staged_edit(slug, filename, edit.action, edit.data)
+    data = edit.data
+    if "line_index" in data:
+        try:
+            data = with_original_line(data, get_label_path(active_dataset.labels_path, filename))
+        except LabelChangedError as e:
+            raise HTTPException(status_code=409, detail=str(e))
+
+    add_staged_edit(slug, filename, edit.action, data)
     return {"ok": True, "edits": get_staged_edits(slug, filename)}
 
 

@@ -5,14 +5,18 @@ from typing import Any, Dict, List, Literal
 from pydantic import BaseModel
 
 
-class YoloBox(BaseModel):
+class LabelBox(BaseModel):
     line_index: int
+    original_line: str
     class_id: int
-    class_name: str
     cx: float
     cy: float
     w: float
     h: float
+
+
+class YoloBox(LabelBox):
+    class_name: str
 
 
 class CocoBox(BaseModel):
@@ -38,6 +42,7 @@ class AnnotationResponse(BaseModel):
     exif_orientation: int
     has_coco_file: bool
     yolo: List[YoloBox]
+    yolo_warnings: List[str]
     coco: List[CocoBox]
     edits: List[StagedEdit]
 

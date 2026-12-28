@@ -281,3 +281,47 @@ def test_delete_of_a_real_coco_box_with_a_negative_id_is_kept(test_client):
 
     edits = test_client.get("/api/annotations/img_001.jpg").json()["edits"]
     assert [e["data"] for e in edits] == [coco_delete]
+
+
+# ── label files ────────────────────────────────────────────────────────────────
+
+
+def test_boxes_after_a_bad_line_still_load(test_client, dataset_dir):
+    (dataset_dir["labels"] / "img_001.txt").write_text(
+        "0 nan 0.5 0.4 0.3\n0 x 0.5 0.4 0.3\n1 0.2 0.8 0.1 0.1\n"
+    )
+    resp = test_client.get("/api/annotations/img_001.jpg")
+    assert resp.status_code == 200
+    assert [box["line_index"] for box in resp.json()["yolo"]] == [2]
+    assert len(resp.json()["yolo_warnings"]) == 2
+
+
+def test_unreadable_label_file_is_a_warning(test_client, dataset_dir):
+    label_path = dataset_dir["labels"] / "img_001.txt"
+    label_path.unlink()
+    label_path.mkdir()
+    resp = test_client.get("/api/annotations/img_001.jpg")
+    assert resp.status_code == 200
+    assert resp.json()["yolo"] == []
+    assert "Could not read the label file" in resp.json()["yolo_warnings"][0]
+
+
+@pytest.mark.parametrize("action", ["delete", "move"])
+def test_saved_yolo_edit_keeps_the_original_line(test_client, action):
+    box = test_client.get("/api/annotations/img_001.jpg").json()["yolo"][1]
+    data = {"source": "yolo", "line_index": 1, "cx": 0.5, "cy": 0.5, "w": 0.1, "h": 0.1}
+    resp = test_client.post("/api/edit/img_001.jpg", json={"action": action, "data": data})
+    saved = resp.json()["edits"][0]["data"]
+    assert saved["original_line"] == box["original_line"] == "1 0.2 0.8 0.1 0.1"
+
+
+def test_edit_made_on_an_old_label_file_is_refused(test_client, dataset_dir):
+    from app.database import get_staged_edits
+
+    box = test_client.get("/api/annotations/img_001.jpg").json()["yolo"][0]
+    (dataset_dir["labels"] / "img_001.txt").write_text("1 0.2 0.8 0.1 0.1\n0 0.5 0.5 0.4 0.3\n")
+
+    data = {"source": "yolo", "line_index": 0, "original_line": box["original_line"]}
+    resp = test_client.post("/api/edit/img_001.jpg", json={"action": "delete", "data": data})
+    assert resp.status_code == 409
+    assert get_staged_edits("test_ds", "img_001.jpg") == []

@@ -4,7 +4,7 @@ import { fetchAnnotations, switchDataset as apiSwitchDataset } from './api.js';
 import { synthesizeCocoFromYolo, clearBoxes, clearImages, resetView, redraw, hideTooltip } from './renderer.js';
 import {
     renderImageList, updateListSelection, updateListSeen,
-    updateImageUI, showLoadingBoxInfo, showErrorBoxInfo,
+    updateImageUI, showLoadingBoxInfo, showErrorBoxInfo, showLabelWarnings,
     resetDatasetUI, setDatasetSelectEnabled, elFilename,
 } from './ui.js';
 
@@ -86,6 +86,7 @@ export async function loadImage(filename) {
 
     elFilename.textContent = filename;
     showLoadingBoxInfo();
+    showLabelWarnings([]);
 
     let data;
     try {
@@ -113,6 +114,7 @@ export async function loadImage(filename) {
 
     state.seenSet.add(filename);
     updateImageUI(data, isSynthetic);
+    showLabelWarnings(data.yolo_warnings);
     updateListSeen();
 
     state.currentImgSrc = `/imgs/${state.activeSlug}/${encodeURIComponent(filename)}`;

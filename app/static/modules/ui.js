@@ -8,6 +8,9 @@ const btnEditMode      = document.getElementById('btn-edit-mode');
 const btnClearEdits    = document.getElementById('btn-clear-edits');
 const btnOverlay       = document.getElementById('btn-overlay');
 const elExifBadge      = document.getElementById('exif-badge');
+const elLabelBadge     = document.getElementById('label-badge');
+const elLabelBadgeText = document.getElementById('label-badge-text');
+const elLabelWarnings  = document.getElementById('label-warnings');
 const elBoxInfo        = document.getElementById('box-info');
 const elProgress       = document.getElementById('progress');
 const elImgCount       = document.getElementById('img-count');
@@ -102,6 +105,16 @@ export function showBoxCounts() {
     elBoxInfo.textContent = `YOLO: ${currentYolo.length} | COCO: ${currentCoco.length}${isSyntheticCoco ? ' (synth)' : ''}`;
 }
 
+const MAX_LISTED_WARNINGS = 10;
+
+export function showLabelWarnings(warnings) {
+    const listed = warnings.slice(0, MAX_LISTED_WARNINGS);
+    if (warnings.length > listed.length) listed.push(`…and ${warnings.length - listed.length} more`);
+    elLabelBadge.style.display   = warnings.length ? '' : 'none';
+    elLabelBadgeText.textContent = `⚠ ${warnings.length} label ${warnings.length === 1 ? 'warning' : 'warnings'}`;
+    elLabelWarnings.textContent  = listed.join('\n');
+}
+
 export function updateImageUI(data, isSyntheticCoco) {
     elExifBadge.style.display    = (data.exif_orientation ?? 1) !== 1 ? 'inline' : 'none';
     const pct                    = Math.round(state.seenSet.size / state.allImages.length * 100);
@@ -114,6 +127,7 @@ export function resetDatasetUI() {
     elFilename.textContent    = '—';
     elExifBadge.style.display = 'none';
     elBoxInfo.textContent     = '';
+    showLabelWarnings([]);
     elProgress.textContent    = '';
 }
 

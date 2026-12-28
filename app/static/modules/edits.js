@@ -92,7 +92,10 @@ export async function moveBox(box, newCx, newCy) {
     if (!state.currentFilename) return;
     const payload = {
         action: 'move',
-        data:   { source: 'yolo', line_index: box.line_index, cx: newCx, cy: newCy, w: box.w, h: box.h },
+        data:   {
+            source: 'yolo', line_index: box.line_index, original_line: box.original_line,
+            cx: newCx, cy: newCy, w: box.w, h: box.h,
+        },
     };
     const target = getOpenImage();
     const oldCx = box.cx, oldCy = box.cy;
