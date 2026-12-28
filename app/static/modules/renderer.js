@@ -1,5 +1,6 @@
 import { MIN_DRAG_PX, GHOST_COLOR, STAGE_IDS, PALETTE } from './constants.js';
 import { state } from './state.js';
+import { findDeleteEdit } from './deletes.js';
 
 // ── stage map ──────────────────────────────────────────────────────────────────
 // stageMap[id] = { stage, imgLayer, annotLayer, fit: {ox,oy,bs,imgW,imgH}|null }
@@ -32,19 +33,6 @@ export function toKonvaPos(box, source, fit) {
         w: box.w * fit.bs,
         h: box.h * fit.bs,
     };
-}
-
-export function getDeletedSets() {
-    const yoloLines = new Set(state.currentEdits.filter(e => e.action === 'delete' && e.data.source === 'yolo').map(e => e.data.line_index));
-    const annIds    = new Set(state.currentEdits.filter(e => e.action === 'delete' && e.data.source === 'coco').map(e => e.data.ann_id));
-    return { yoloLines, annIds };
-}
-
-export function isBoxDeleted(box, source, yoloLines, annIds) {
-    if (source === 'yolo') return yoloLines.has(box.line_index);
-    return box._yolo_line_index !== undefined
-        ? yoloLines.has(box._yolo_line_index)
-        : annIds.has(box.ann_id);
 }
 
 export function synthesizeCocoFromYolo(yoloBoxes, imgW, imgH) {
@@ -359,10 +347,9 @@ export function renderBoxNodes(stageId, boxes, source, allowGhosts) {
     const { annotLayer, fit } = entry;
 
     annotLayer.destroyChildren();
-    const { yoloLines, annIds } = getDeletedSets();
 
     boxes.forEach((box, idx) => {
-        const isDeleted = isBoxDeleted(box, source, yoloLines, annIds);
+        const isDeleted = findDeleteEdit(box, source) !== undefined;
         if (isDeleted && !allowGhosts) return;
         const pos   = toKonvaPos(box, source, fit);
         const group = makeBoxGroup(stageId, box, source, idx, pos, isDeleted);
@@ -378,17 +365,16 @@ export function renderOverlayNodes(stageId, yoloBoxes, cocoBoxes) {
     const { annotLayer, fit } = entry;
 
     annotLayer.destroyChildren();
-    const { yoloLines, annIds } = getDeletedSets();
 
     yoloBoxes.forEach((box, idx) => {
-        if (yoloLines.has(box.line_index)) return;
+        if (findDeleteEdit(box, 'yolo')) return;
         const pos   = toKonvaPos(box, 'yolo', fit);
         const group = makeBoxGroup(stageId, box, 'yolo', idx, pos, false);
         annotLayer.add(group);
     });
 
     cocoBoxes.forEach(box => {
-        if (annIds.has(box.ann_id)) return;
+        if (findDeleteEdit(box, 'coco')) return;
         const pos = toKonvaPos(box, 'coco', fit);
         annotLayer.add(new Konva.Rect({
             x: pos.x, y: pos.y, width: pos.w, height: pos.h,
@@ -494,7 +480,7 @@ export async function redraw() {
             renderBoxNodes('stage-comp-yolo', state.currentYolo, 'yolo', true);
             await setStageImage('stage-comp-coco', src, w, h);
             if (stale()) return;
-            renderBoxNodes('stage-comp-coco', state.currentCoco, 'coco', false);
+            renderBoxNodes('stage-comp-coco', state.currentCoco, 'coco', true);
         }
     }
 }

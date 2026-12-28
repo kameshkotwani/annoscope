@@ -250,3 +250,34 @@ def test_corrupt_edit_explains_how_to_recover(test_client, tmp_db):
     resp = test_client.get("/api/annotations/img_001.jpg")
     assert resp.status_code == 500
     assert 'Click "Clear Edits" to recover' in resp.json()["detail"]
+
+
+# ── deletes of synthesized COCO boxes ──────────────────────────────────────────
+
+
+def test_old_synthesized_delete_is_a_yolo_delete_and_can_be_restored(test_client, dataset_dir):
+    (dataset_dir["labels"] / "img_001.txt").write_text("0 0.5 0.5 0.4 0.3\n\n1 0.2 0.8 0.1 0.1\n")
+    test_client.post(
+        "/api/edit/img_001.jpg",
+        json={"action": "delete", "data": {"source": "coco", "ann_id": -2}},
+    )
+
+    edits = test_client.get("/api/annotations/img_001.jpg").json()["edits"]
+    assert [e["data"] for e in edits] == [{"source": "yolo", "line_index": 2}]
+
+    resp = test_client.delete(f"/api/edit/img_001.jpg/{edits[0]['id']}")
+    assert resp.json()["edits"] == []
+    assert test_client.get("/api/annotations/img_001.jpg").json()["edits"] == []
+
+
+def test_delete_of_a_real_coco_box_with_a_negative_id_is_kept(test_client):
+    from app.state import active_dataset
+
+    annotation = {"id": -1, "image_id": 1, "category_id": 0, "bbox": [10, 20, 30, 40]}
+    active_dataset.img_by_filename = {"img_001.jpg": {"id": 1}}
+    active_dataset.ann_by_image_id = {1: [annotation]}
+    coco_delete = {"source": "coco", "ann_id": -1}
+    test_client.post("/api/edit/img_001.jpg", json={"action": "delete", "data": coco_delete})
+
+    edits = test_client.get("/api/annotations/img_001.jpg").json()["edits"]
+    assert [e["data"] for e in edits] == [coco_delete]

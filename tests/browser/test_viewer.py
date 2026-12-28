@@ -13,8 +13,8 @@ from app.database import get_staged_edits
 pytestmark = pytest.mark.browser
 
 # Boxes are drawn on a canvas, so ask Konva where they are. x and y are the box centre.
-BOXES_JS = """() => {
-    const stage = Konva.stages.find(s => s.container().id === 'stage-yolo-source');
+BOXES_JS = """stageId => {
+    const stage = Konva.stages.find(s => s.container().id === stageId);
     const origin = stage.container().getBoundingClientRect();
     return stage.find('.box-rect').map(rect => {
         const group = rect.getParent();
@@ -31,12 +31,18 @@ BOXES_JS = """() => {
 
 TWO_FRAMES_JS = "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
 
+OVERLAY_SHAPE_COUNT_JS = """() => {
+    const stage = Konva.stages.find(s => s.container().id === 'stage-overlay');
+    const [, boxLayer] = stage.getLayers();
+    return boxLayer.getChildren().length;
+}"""
+
 
 # ── helpers ────────────────────────────────────────────────────────────────────
 
 
-def get_boxes(page: Page) -> list[dict]:
-    return page.evaluate(BOXES_JS)
+def get_boxes(page: Page, stage_id: str = "stage-yolo-source") -> list[dict]:
+    return page.evaluate(BOXES_JS, stage_id)
 
 
 def settle(page: Page) -> None:
@@ -170,3 +176,38 @@ def test_tab_on_the_old_dataset_is_asked_to_reload(page: Page, live_server):
         "Another dataset is now active. Reload the page."
     )
     assert get_boxes(page) == []
+
+
+def test_synthesized_coco_box_deletes_and_restores_its_yolo_box(page: Page, live_server):
+    def deleted(stage_id):
+        return [box["deleted"] for box in get_boxes(page, stage_id)]
+
+    def click_first_coco_box(then_press=None):
+        box = get_boxes(page, "stage-comp-coco")[0]
+        with page.expect_response("**/api/edit/**") as reply:
+            page.mouse.click(box["x"], box["y"])
+            if then_press:
+                page.keyboard.press(then_press)
+        reply.value.finished()
+        settle(page)
+
+    open_app(page, live_server)
+    turn_on_edit_mode(page)
+    page.click("text=Format Comparison")
+    wait_until(page, lambda: deleted("stage-comp-coco") == [False, False])
+    settle(page)
+
+    click_first_coco_box(then_press="Delete")
+    assert [e["data"] for e in saved_edits("img_001.jpg")] == [{"source": "yolo", "line_index": 0}]
+    assert deleted("stage-comp-coco") == deleted("stage-comp-yolo") == [True, False]
+
+    click_first_coco_box()
+    wait_until(page, lambda: deleted("stage-comp-coco") == [False, False])
+    settle(page)
+    assert saved_edits("img_001.jpg") == []
+    assert deleted("stage-comp-coco") == deleted("stage-comp-yolo") == [False, False]
+
+    # with one of two boxes deleted, the overlay draws one YOLO and one COCO shape
+    click_first_coco_box(then_press="Delete")
+    page.click("#btn-overlay")
+    wait_until(page, lambda: page.evaluate(OVERLAY_SHAPE_COUNT_JS) == 2)

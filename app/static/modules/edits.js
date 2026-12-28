@@ -1,19 +1,11 @@
 import { state, getOpenImage, isOpenImage } from './state.js';
 import { postEdit, deleteEdit, clearEdits } from './api.js';
+import { getDeleteData, findDeleteEdit } from './deletes.js';
 import { synthesizeCocoFromYolo, redraw } from './renderer.js';
 import { loadImage } from './loader.js';
 import { showBoxCounts, showErrorBoxInfo } from './ui.js';
 
 // ── shared helpers ─────────────────────────────────────────────────────────────
-
-function findDeleteEdit(box, source) {
-    return state.currentEdits.find(e => {
-        if (e.action !== 'delete' || e.data.source !== source) return false;
-        return source === 'yolo'
-            ? e.data.line_index === box.line_index
-            : e.data.ann_id    === box.ann_id;
-    });
-}
 
 function applySavedEdits(edits) {
     state.currentEdits = edits;
@@ -46,9 +38,7 @@ export async function deleteSelection() {
     const existing = findDeleteEdit(box, source);
     if (existing) return restoreEdit(existing.id);
 
-    const payload = { action: 'delete', data: { source } };
-    if (source === 'yolo') payload.data.line_index = box.line_index;
-    else                   payload.data.ann_id     = box.ann_id;
+    const payload = { action: 'delete', data: getDeleteData(box, source) };
 
     // optimistic update
     const target = getOpenImage();

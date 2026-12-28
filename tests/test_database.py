@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 # ── add + get ──────────────────────────────────────────────────────────────────
 
 
@@ -153,3 +155,32 @@ def test_get_seen_isolated_by_slug(tmp_db):
     mark_seen("ds2", "other.jpg")
     assert get_seen("ds1") == {"img.jpg"}
     assert get_seen("ds2") == {"other.jpg"}
+
+
+# ── deletes of synthesized COCO boxes ──────────────────────────────────────────
+
+
+def _convert(ann_id, yolo_lines, coco_ids=frozenset()):
+    """Save a COCO delete, then return the edit data as it is read back."""
+    from app.database import add_staged_edit, get_converted_edits
+
+    add_staged_edit("ds", "img.jpg", "delete", {"source": "coco", "ann_id": ann_id})
+    return [e["data"] for e in get_converted_edits("ds", "img.jpg", yolo_lines, coco_ids)]
+
+
+@pytest.mark.parametrize("ann_id, line_index", [(-1, 0), (-2, 3)])
+def test_synthesized_delete_becomes_yolo_delete(tmp_db, ann_id, line_index):
+    assert _convert(ann_id, yolo_lines=[0, 3]) == [{"source": "yolo", "line_index": line_index}]
+
+
+@pytest.mark.parametrize("ann_id, coco_ids", [(-1, {-1}), (-3, set()), (10, set())])
+def test_other_coco_deletes_are_left_alone(tmp_db, ann_id, coco_ids):
+    assert _convert(ann_id, [0, 3], coco_ids) == [{"source": "coco", "ann_id": ann_id}]
+
+
+def test_synthesized_delete_of_an_already_deleted_line_is_dropped(tmp_db):
+    from app.database import add_staged_edit
+
+    yolo_delete = {"source": "yolo", "line_index": 0}
+    add_staged_edit("ds", "img.jpg", "delete", yolo_delete)
+    assert _convert(-1, yolo_lines=[0, 3]) == [yolo_delete]

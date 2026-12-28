@@ -95,3 +95,33 @@ def remove_staged_edit(edit_id: int, slug: str, filename: str):
             "DELETE FROM staged_edits WHERE id = ? AND dataset_slug = ? AND filename = ?",
             (edit_id, slug, filename),
         )
+
+
+def get_converted_edits(
+    slug: str, filename: str, yolo_lines: List[int], coco_ids: set[int]
+) -> List[Dict[str, Any]]:
+    """Read staged edits, first turning old deletes of synthesized COCO boxes into YOLO deletes.
+
+    The viewer numbers synthesized boxes -1, -2, ... in the order of yolo_lines, and used to
+    save those numbers. IDs in coco_ids belong to a real COCO file and are left alone.
+    """
+    deletes = [e for e in get_staged_edits(slug, filename) if e["action"] == "delete"]
+    deleted_lines = {e["data"].get("line_index") for e in deletes}
+
+    with sqlite3.connect(DB_PATH) as conn:
+        for edit in deletes:
+            ann_id = edit["data"].get("ann_id")
+            if not isinstance(ann_id, int) or ann_id in coco_ids:
+                continue
+            if not -len(yolo_lines) <= ann_id < 0:
+                continue
+
+            line_index = yolo_lines[-ann_id - 1]
+            if line_index in deleted_lines:
+                conn.execute("DELETE FROM staged_edits WHERE id = ?", (edit["id"],))
+            else:
+                data = json.dumps({"source": "yolo", "line_index": line_index})
+                conn.execute("UPDATE staged_edits SET data = ? WHERE id = ?", (data, edit["id"]))
+                deleted_lines.add(line_index)
+
+    return get_staged_edits(slug, filename)

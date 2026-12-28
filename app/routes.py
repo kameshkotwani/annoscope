@@ -11,6 +11,7 @@ from app.config import config
 from app.database import (
     add_staged_edit,
     clear_staged_edits,
+    get_converted_edits,
     get_staged_edits,
     mark_seen,
     remove_staged_edit,
@@ -143,8 +144,16 @@ def get_annotations(filename: str, slug: ActiveSlug):
     active_dataset.seen.add(filename)
     mark_seen(slug, filename)
 
+    # another tab may have switched dataset while the files above were being read
+    _require_active_dataset(slug)
+
     try:
-        edits = get_staged_edits(slug, filename)
+        edits = get_converted_edits(
+            slug,
+            filename,
+            yolo_lines=[box["line_index"] for box in yolo_boxes],
+            coco_ids={box["ann_id"] for box in coco_boxes},
+        )
     except ValueError as e:
         raise HTTPException(status_code=500, detail=f'{e}. Click "Clear Edits" to recover.')
 
